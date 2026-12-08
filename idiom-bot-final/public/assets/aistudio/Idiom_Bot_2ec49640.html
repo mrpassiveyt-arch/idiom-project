@@ -1,0 +1,256 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Idiom Bot</title>
+<style>
+:root{--bg:#faf8f4;--card:#fff;--text:#1f1d1a;--muted:#6b665e;--accent:#c2410c;--accent-t:#fff;--line:#e5dfd4;--hi:#fff4e5;--ok:#15803d;
+box-sizing:border-box;padding-top:env(safe-area-inset-top,0px);padding-bottom:env(safe-area-inset-bottom,0px)}
+@media (prefers-color-scheme:dark){:root:not([data-theme="light"]){--bg:#171615;--card:#222120;--text:#f1eee8;--muted:#a19b90;--accent:#fb923c;--accent-t:#1a1008;--line:#37342f;--hi:#2c2218;--ok:#4ade80}}
+:root[data-theme="dark"]{--bg:#171615;--card:#222120;--text:#f1eee8;--muted:#a19b90;--accent:#fb923c;--accent-t:#1a1008;--line:#37342f;--hi:#2c2218;--ok:#4ade80}
+html{scroll-padding-top:env(safe-area-inset-top,0px)}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--text);font:16px/1.55 system-ui,-apple-system,"Segoe UI",Roboto,sans-serif}
+main{max-width:720px;margin:0 auto;padding:20px 16px 48px}
+h1{font-size:1.5rem;margin:0 0 4px}
+.sub{color:var(--muted);margin:0 0 16px}
+textarea{width:100%;min-height:120px;padding:12px;border:1px solid var(--line);border-radius:12px;background:var(--card);color:var(--text);font:inherit;resize:vertical}
+.row{display:flex;gap:10px;margin-top:10px;flex-wrap:wrap}
+button{font:inherit;font-weight:600;padding:10px 16px;border-radius:999px;border:1px solid var(--line);background:var(--card);color:var(--text);cursor:pointer}
+button.primary{background:var(--accent);color:var(--accent-t);border-color:var(--accent)}
+button:disabled{opacity:.5;cursor:default}
+button.rec{border-color:#dc2626;color:#dc2626}
+.status{color:var(--muted);font-size:.9rem;margin-top:8px;min-height:1.3em}
+.card{background:var(--card);border:1px solid var(--line);border-radius:14px;padding:14px;margin-top:16px}
+.lbl{font-size:.75rem;text-transform:uppercase;letter-spacing:.06em;color:var(--muted);margin:10px 0 2px}
+.lbl:first-child{margin-top:0}
+.orig{color:var(--muted)}
+.final{font-size:1.1rem;font-weight:600;background:var(--hi);padding:10px 12px;border-radius:10px}
+.idiom{border-top:1px solid var(--line);margin-top:12px;padding-top:10px}
+.idiom h3{margin:0 0 4px;font-size:1rem;color:var(--accent)}
+.hi{font-family:"Noto Sans Devanagari","Mangal",system-ui,sans-serif}
+ul{margin:4px 0 0;padding-left:20px}
+.err{color:#dc2626}
+.full{margin-top:16px;padding:12px;border-radius:12px;background:var(--hi)}
+.hl{text-decoration:underline;text-decoration-thickness:2px;text-underline-offset:3px;color:var(--accent);font-weight:700}
+.bar{margin-top:16px}
+</style>
+</head>
+<body>
+<main>
+<h1>Idiom Bot</h1>
+<p class="sub">Speak or type English sentences. I’ll fix the grammar, rewrite them with idioms, and explain each idiom in English and Hindi.</p>
+<textarea id="inp" placeholder="Tap the mic and speak, or type here… e.g. I was very nervous before the exam, but I did well."></textarea>
+<div class="row">
+<button id="mic" hidden>🎤 Speak</button>
+<button id="go" class="primary">Convert</button>
+<button id="clr">Clear</button>
+</div>
+<div class="status" id="st"></div>
+<div id="out"></div>
+</main>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/html2canvas/1.4.1/html2canvas.min.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/jspdf/2.5.1/jspdf.umd.min.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/docx@8.5.0/build/index.umd.js"></script>
+<script>
+const $=id=>document.getElementById(id);
+const inp=$("inp"),st=$("st"),out=$("out"),mic=$("mic"),go=$("go");
+let dict=null,base="",listening=false,sample=null,dl=null,lastData=null,lastInput="";
+
+function setSt(t,e){st.textContent=t;st.className="status"+(e?" err":"")}
+
+(async()=>{
+  try{
+    dict=await claude.use("dictation");
+    if(dict){
+      mic.hidden=false;
+      dict.onPartial(({text})=>{inp.value=(base+" "+text).trim()});
+      dict.onFinal(({text})=>{base=(base+" "+text).trim();inp.value=base});
+      dict.onState(({state})=>{
+        listening=state==="listening";
+        mic.textContent=listening?"⏹ Stop":"🎤 Speak";
+        mic.classList.toggle("rec",listening);
+        if(listening)setSt("Listening… speak your sentences.");
+        else if(st.textContent.startsWith("Listening"))setSt("");
+      });
+    }
+  }catch(e){}
+  try{sample=await claude.use("sample")}catch(e){}
+  try{dl=await claude.use("downloads")}catch(e){}
+  if(!sample)setSt("The AI feature isn’t available in this view.",true);
+})();
+
+mic.onclick=()=>{
+  if(!dict)return;
+  if(listening){dict.stop().catch(()=>{});return}
+  base=inp.value.trim();
+  dict.start().catch(e=>{setSt(e&&e.code==="not_granted"?"Microphone access was declined. You can type instead.":"Voice input couldn’t start. You can type instead.",true)});
+};
+$("clr").onclick=()=>{inp.value="";base="";out.innerHTML="";setSt("")};
+
+function el(tag,cls,txt){const e=document.createElement(tag);if(cls)e.className=cls;if(txt!=null)e.textContent=txt;return e}
+function lbl(p,t){p.appendChild(el("div","lbl",t))}
+
+const PROMPT=`You are an English idiom coach. The user gives English sentences (possibly from speech, so fix punctuation and casing). For EACH sentence:
+1. "original": the sentence as given.
+2. "corrected": the grammatically corrected version.
+3. "idiomatic": a rewrite of the corrected sentence that uses at least one natural English idiom or phrase WITHOUT changing the meaning.
+4. "idioms": every idiom/phrasal expression you used, each with "phrase", "used_as" (the exact words as they appear inside "idiomatic", so they can be highlighted), "meaning_en" (simple English meaning), "meaning_hi" (meaning in Hindi, Devanagari script), and "examples" (2 new example sentences in English using it; add a short Hindi translation of each in "examples_hi", same order).
+Return ONLY JSON, no markdown: {"sentences":[{"original":"","corrected":"","idiomatic":"","idioms":[{"phrase":"","used_as":"","meaning_en":"","meaning_hi":"","examples":[""],"examples_hi":[""]}]}],"full_text":"all idiomatic sentences joined as one paragraph"}
+User text:
+`;
+
+function segs(text,idioms){
+  text=String(text||"");const low=text.toLowerCase(),r=[];
+  (idioms||[]).forEach(m=>{
+    for(const p of [m.used_as,m.phrase]){
+      if(!p)continue;const i=low.indexOf(String(p).toLowerCase());
+      if(i>=0){r.push([i,i+String(p).length]);break}
+    }
+  });
+  r.sort((a,b)=>a[0]-b[0]);
+  const out=[];let pos=0;
+  for(const [a,b] of r){
+    if(a<pos)continue;
+    if(a>pos)out.push({t:text.slice(pos,a),h:false});
+    out.push({t:text.slice(a,b),h:true});pos=b;
+  }
+  if(pos<text.length)out.push({t:text.slice(pos),h:false});
+  return out;
+}
+function hlEl(cls,text,idioms){
+  const d=el("div",cls);
+  segs(text,idioms).forEach(s=>d.appendChild(s.h?el("span","hl",s.t):document.createTextNode(s.t)));
+  return d;
+}
+const allIdioms=d=>(d.sentences||[]).flatMap(s=>s.idioms||[]);
+const esc=t=>String(t==null?"":t).replace(/&/g,"&amp;").replace(/</g,"&lt;").replace(/>/g,"&gt;").replace(/"/g,"&quot;");
+
+function pdfHtml(d){
+  const hl=(t,ids)=>segs(t,ids).map(s=>s.h?`<span style="text-decoration:underline;color:#c2410c;font-weight:700">${esc(s.t)}</span>`:esc(s.t)).join("");
+  const L=t=>`<div style="font-size:11px;text-transform:uppercase;letter-spacing:.06em;color:#777;margin:8px 0 2px">${t}</div>`;
+  let h=`<h1 style="font-size:24px;margin:0 0 12px">Idiom Bot</h1>`;
+  if(lastInput)h+=`<div style="border:1px solid #ddd;border-radius:10px;padding:12px;margin-bottom:14px">`+L("What you said (original input)")+`<div style="white-space:pre-wrap">${esc(lastInput)}</div></div>`;
+  (d.sentences||[]).forEach((s,i)=>{
+    h+=`<div style="border:1px solid #ddd;border-radius:10px;padding:12px;margin-bottom:14px">`+L("Sentence "+(i+1))+`<div style="color:#666">${esc(s.original)}</div>`+L("Corrected")+`<div>${esc(s.corrected)}</div>`+L("With idioms")+`<div style="font-weight:600;background:#fff4e5;padding:8px;border-radius:8px">${hl(s.idiomatic,s.idioms)}</div>`;
+    (s.idioms||[]).forEach(m=>{
+      h+=`<div style="border-top:1px solid #e5e5e5;margin-top:10px;padding-top:8px"><div style="font-weight:700;color:#c2410c">${esc(m.phrase)}</div>`+L("Meaning (English)")+`<div>${esc(m.meaning_en)}</div>`+L("अर्थ (Hindi)")+`<div>${esc(m.meaning_hi)}</div>`+L("Examples");
+      (m.examples||[]).forEach((x,k)=>{h+=`<div style="margin:2px 0">• ${esc(x)}`+((m.examples_hi||[])[k]?`<div style="color:#666;margin-left:12px">${esc(m.examples_hi[k])}</div>`:"")+`</div>`});
+      h+=`</div>`;
+    });
+    h+=`</div>`;
+  });
+  if(d.full_text)h+=`<div style="background:#fff4e5;padding:12px;border-radius:10px">`+L("Complete idiomatic version")+`<div>${hl(d.full_text,allIdioms(d))}</div></div>`;
+  return h;
+}
+
+async function savePdf(btn){
+  btn.disabled=true;setSt("Preparing PDF…");
+  const n=document.createElement("div");
+  n.style.cssText="position:fixed;left:-10000px;top:0;width:760px;padding:24px;background:#fff;color:#1a1a1a;font:15px/1.5 system-ui,'Noto Sans Devanagari',sans-serif";
+  n.innerHTML=pdfHtml(lastData);document.body.appendChild(n);
+  try{
+    const cv=await html2canvas(n,{scale:2,backgroundColor:"#ffffff"});
+    const pdf=new window.jspdf.jsPDF({unit:"mm",format:"a4"});
+    const k=210/cv.width,ph=Math.floor(297/k);
+    for(let y=0,pg=0;y<cv.height;y+=ph,pg++){
+      const h=Math.min(ph,cv.height-y),c=document.createElement("canvas");
+      c.width=cv.width;c.height=h;
+      const g=c.getContext("2d");g.fillStyle="#fff";g.fillRect(0,0,c.width,h);g.drawImage(cv,0,y,cv.width,h,0,0,cv.width,h);
+      if(pg)pdf.addPage();
+      pdf.addImage(c.toDataURL("image/jpeg",.92),"JPEG",0,0,210,h*k);
+    }
+    await dl.save({filename:"idiom-bot.pdf",data:pdf.output("blob")});
+    setSt("PDF saved.");
+  }catch(e){setSt(e&&e.code==="declined"?"":"Couldn’t create the PDF. Please try again.",!(e&&e.code==="declined"))}
+  n.remove();btn.disabled=false;
+}
+
+async function saveWord(btn){
+  const D=window.docx;
+  if(!D){setSt("Word export couldn’t load. Try the PDF option.",true);return}
+  btn.disabled=true;setSt("Preparing Word file…");
+  try{
+    const R=(t,o)=>new D.TextRun(Object.assign({text:String(t||"")},o||{}));
+    const hiR=t=>R(t,{font:"Mangal"});
+    const P=(runs,o)=>new D.Paragraph(Object.assign({children:runs,spacing:{after:80}},o||{}));
+    const lab=t=>P([R(t,{bold:true,size:18,color:"777777"})],{spacing:{before:120,after:20}});
+    const ch=[P([R("Idiom Bot",{bold:true,size:40})])];
+    if(lastInput)ch.push(lab("WHAT YOU SAID (ORIGINAL INPUT)"),P([R(lastInput)]));
+    const hl=(t,ids)=>segs(t,ids).map(s=>s.h?R(s.t,{bold:true,color:"C2410C",underline:{}}):R(s.t));
+    const d=lastData;
+    (d.sentences||[]).forEach((s,i)=>{
+      ch.push(P([R("Sentence "+(i+1),{bold:true,size:28})],{spacing:{before:300,after:60}}));
+      ch.push(lab("ORIGINAL"),P([R(s.original)]),lab("CORRECTED"),P([R(s.corrected)]),lab("WITH IDIOMS"),P(hl(s.idiomatic,s.idioms)));
+      (s.idioms||[]).forEach(m=>{
+        ch.push(P([R(m.phrase,{bold:true,color:"C2410C",size:24})],{spacing:{before:200,after:40}}));
+        ch.push(lab("MEANING (ENGLISH)"),P([R(m.meaning_en)]),lab("अर्थ (HINDI)"),P([hiR(m.meaning_hi)]),lab("EXAMPLES"));
+        (m.examples||[]).forEach((x,k)=>{
+          ch.push(P([R("• "+x)]));
+          const h=(m.examples_hi||[])[k];
+          if(h)ch.push(P([hiR(h)],{indent:{left:360}}));
+        });
+      });
+    });
+    if(d.full_text)ch.push(P([R("Complete idiomatic version",{bold:true,size:28})],{spacing:{before:300,after:60}}),P(hl(d.full_text,allIdioms(d))));
+    const doc=new D.Document({sections:[{children:ch}]});
+    const blob=await D.Packer.toBlob(doc);
+    await dl.save({filename:"idiom-bot.docx",data:blob});
+    setSt("Word file saved.");
+  }catch(e){setSt(e&&e.code==="declined"?"":"Couldn’t create the Word file. Please try again.",!(e&&e.code==="declined"))}
+  btn.disabled=false;
+}
+
+function render(d){
+  out.innerHTML="";lastData=d;
+  if(dl&&(d.sentences||[]).length){
+    const bar=el("div","row bar"),p=el("button","primary","⬇ Save as PDF"),w=el("button","","⬇ Save as Word");
+    p.onclick=()=>savePdf(p);w.onclick=()=>saveWord(w);bar.append(p,w);out.appendChild(bar);
+  }
+  (d.sentences||[]).forEach((s,i)=>{
+    const c=el("div","card");
+    lbl(c,"Sentence "+(i+1));c.appendChild(el("div","orig",s.original||""));
+    lbl(c,"Corrected");c.appendChild(el("div","",s.corrected||""));
+    lbl(c,"With idioms");c.appendChild(hlEl("final",s.idiomatic||"",s.idioms));
+    (s.idioms||[]).forEach(m=>{
+      const b=el("div","idiom");
+      b.appendChild(el("h3","",m.phrase||""));
+      lbl(b,"Meaning (English)");b.appendChild(el("div","",m.meaning_en||""));
+      lbl(b,"अर्थ (Hindi)");b.appendChild(el("div","hi",m.meaning_hi||""));
+      lbl(b,"Examples");
+      const ul=el("ul");
+      (m.examples||[]).forEach((x,k)=>{
+        const li=el("li","",x);
+        const h=(m.examples_hi||[])[k];
+        if(h){li.appendChild(document.createElement("br"));li.appendChild(el("span","hi",h)).style.color="var(--muted)"}
+        ul.appendChild(li);
+      });
+      b.appendChild(ul);c.appendChild(b);
+    });
+    out.appendChild(c);
+  });
+  if(d.full_text){
+    const f=el("div","full");
+    lbl(f,"Complete idiomatic version");f.appendChild(hlEl("",d.full_text,allIdioms(d)));
+    out.appendChild(f);
+  }
+}
+
+go.onclick=async()=>{
+  const t=inp.value.trim();lastInput=t;
+  if(!t){setSt("Please speak or type some sentences first.",true);return}
+  if(!sample){setSt("The AI feature isn’t available in this view.",true);return}
+  if(listening)try{await dict.stop()}catch(e){}
+  go.disabled=true;out.innerHTML="";setSt("Working on it…");
+  try{
+    const d=await sample.json(PROMPT+t,{cache:false});
+    render(d);setSt("");
+  }catch(e){
+    setSt(e&&e.code==="not_granted"?"Permission was declined, so I can’t convert yet.":e&&e.code==="rate_limited"?"Too many requests. Please wait a moment and try again.":"Something went wrong. Please try again.",true);
+  }
+  go.disabled=false;
+};
+</script>
+</body>
+</html>

@@ -1,0 +1,6 @@
+{
+  "name": "Idiom Bot",
+  "description": "Speak or type English sentences to fix grammar, rewrite with idioms, explain meanings in English and Hindi, and export to PDF or Word.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
